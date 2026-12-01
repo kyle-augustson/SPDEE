@@ -114,6 +114,44 @@ class Curl(Expression):
         return f"Curl({self.operand!r})"
 
 
+class EllProduct(Expression):
+    """Degree-dependent multiple of a vector field, for wall conditions that
+    match a potential (current-free) field outside the domain.
+
+    Each regularity component of the vector, of degree L, is multiplied by
+    f(L): ``rule="exterior"`` gives f(L) = L + 1 (a harmonic vector that decays
+    outward, r^-(L+1), beyond an outer wall) and ``rule="interior"`` gives
+    f(L) = -L (regular inward, r^L, inside an inner wall).  With these,
+
+        Dot(r_hat, Grad(A)) + EllProduct(A, rule) / r = 0
+
+    at a wall is the condition that A and its radial derivative continue into
+    a region where Lap(A) = 0.  It is nonlocal in theta (diagonal in the
+    harmonic degree), so only a spectral backend can form it.
+    """
+    __slots__ = ("operand", "rule")
+    RULES = {"exterior": (lambda L: L + 1), "interior": (lambda L: -L)}
+
+    def __new__(cls, operand, rule):
+        operand = _wrap(operand)
+        if not operand.is_vector:
+            raise TypeError(
+                f"EllProduct requires a vector argument; got {operand.kind}"
+            )
+        if rule not in cls.RULES:
+            raise ValueError(f"EllProduct rule must be one of {sorted(cls.RULES)}; got {rule!r}")
+        inst = super().__new__(cls)
+        inst.operand = operand
+        inst.rule = rule
+        inst.kind = "vector"
+        inst.linearity = operand.linearity
+        inst.children = (operand,)
+        return inst
+
+    def __repr__(self) -> str:
+        return f"EllProduct({self.operand!r}, {self.rule!r})"
+
+
 class Lap(Expression):
     """Laplacian of a scalar or vector field."""
     __slots__ = ("operand",)

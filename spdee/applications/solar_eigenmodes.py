@@ -83,6 +83,7 @@ from spdee import (
     Lap, Dt, Grad, Div, Curl, Cross, Transpose, ImpenetrableStressFree,
 )
 from spdee.ir.fields import r as r_sym, theta as t_sym
+from spdee.ir.operators import EllProduct
 from spdee.ir.backgrounds import NumericComponent
 from spdee.ir.expressions import FieldRef
 from spdee.backgrounds.solar import SolarBackgrounds
@@ -1053,7 +1054,10 @@ def add_magnetic_field(system, B0, *, Le, eta, J0=None, inv_rho_ratio=None,
     (Coulomb gauge, psi gauged by integ(psi) = 0), with b = Curl(A) in the
     Lorentz force and the perfect-conductor walls of Lecoanet et al. (2019,
     eq. 26): tangential A = 0 and psi = 0 (b_r = 0 and tangential E = 0
-    follow).
+    follow).  In the A form ``bc`` is 'conducting' (that), 'potential' (both
+    walls match a current-free field beyond them: Dot(r_hat, Grad(A)) +
+    EllProduct(A) / r = 0, no condition on psi or on the electric field) or
+    'potential_outer' (potential at the outer wall, conducting at the inner).
 
     ``mean_flow`` (a background vector U0, e.g. the ``U0`` of
     ``solar_hydro_problem`` under differential rotation) adds the EMF of the
@@ -1066,7 +1070,7 @@ def add_magnetic_field(system, B0, *, Le, eta, J0=None, inv_rho_ratio=None,
         return _add_vector_potential(system, B0, Le=Le, eta=eta, J0=J0,
                                      inv_rho_ratio=inv_rho_ratio, A_name=b_name,
                                      psi_name=psi_name, lorentz_sign=lorentz_sign,
-                                     geometry=geometry, mean_flow=mean_flow)
+                                     geometry=geometry, mean_flow=mean_flow, bc=bc)
     if formulation != "b":
         raise ValueError("formulation must be 'b' or 'A'")
     v = next(f for f in system.unknowns.values() if f.kind == "vector")
@@ -1123,9 +1127,35 @@ def add_magnetic_field(system, B0, *, Le, eta, J0=None, inv_rho_ratio=None,
     return EquationSystem(equations, bcs, gauge_unknowns=gauge)
 
 
+def vector_potential_walls(A, psi, *, bc="conducting", geometry="shell", A_name="A", psi_name="psi"):
+    """The wall rows of the vector-potential form (see `add_magnetic_field`):
+    'conducting', 'potential' or 'potential_outer'."""
+    bcs = []
+    boundaries = [Boundary.R_OUTER] + ([Boundary.R_INNER] if geometry == "shell" else [])
+    if bc not in ("conducting", "potential", "potential_outer"):
+        raise ValueError("formulation='A': bc must be 'conducting', 'potential' or 'potential_outer'")
+    for loc in boundaries:
+        suffix = "out" if loc == Boundary.R_OUTER else "in"
+        if bc == "potential" or (bc == "potential_outer" and loc == Boundary.R_OUTER):
+            # The field continues into a current-free region beyond the wall: Lap(A) = 0 there in the
+            # Coulomb gauge, each regularity component of degree L going as r^-(L+1) outside an outer
+            # wall and r^L inside an inner one, with A and its radial derivative continuous.  Three
+            # rows per wall, none on psi; the tangential electric field is not constrained, so a
+            # background field that threads the wall drives no current layer under a slipping flow.
+            rule = "exterior" if loc == Boundary.R_OUTER else "interior"
+            for unit, tag in ((r_hat, "r"), (theta_hat, "t"), (phi_hat, "p")):
+                row = Dot(unit, Dot(r_hat, Grad(A))) + (sp.S(1) / r_sym) * Dot(unit, EllProduct(A, rule))
+                bcs.append(BoundaryCondition(loc, row, name=f"{A_name}_pot{tag}_{suffix}"))
+            continue
+        bcs.append(BoundaryCondition(loc, Dot(theta_hat, A), name=f"{A_name}_t_{suffix}"))
+        bcs.append(BoundaryCondition(loc, Dot(phi_hat, A), name=f"{A_name}_p_{suffix}"))
+        bcs.append(BoundaryCondition(loc, psi, name=f"{psi_name}_{suffix}"))
+    return bcs
+
+
 def _add_vector_potential(system, B0, *, Le, eta, J0=None, inv_rho_ratio=None,
                           A_name="A", psi_name="psi", lorentz_sign=-1.0,
-                          geometry="shell", mean_flow=None):
+                          geometry="shell", mean_flow=None, bc="conducting"):
     """Vector-potential form of `add_magnetic_field` (``formulation='A'``).
 
     Unknowns A and psi; b = Curl(A) in the Lorentz force; induction
@@ -1160,12 +1190,6 @@ def _add_vector_potential(system, B0, *, Le, eta, J0=None, inv_rho_ratio=None,
         ind = ind + Cross(Curl(A), mean_flow)                        # - U0 x curl(A)
     equations.append(Equation(ind, name="induction"))
     equations.append(Equation(Div(A), name="coulomb_gauge"))
-    bcs = list(system.boundary_conditions)
-    boundaries = [Boundary.R_OUTER] + ([Boundary.R_INNER] if geometry == "shell" else [])
-    for loc in boundaries:
-        suffix = "out" if loc == Boundary.R_OUTER else "in"
-        bcs.append(BoundaryCondition(loc, Dot(theta_hat, A), name=f"{A_name}_t_{suffix}"))
-        bcs.append(BoundaryCondition(loc, Dot(phi_hat, A), name=f"{A_name}_p_{suffix}"))
-        bcs.append(BoundaryCondition(loc, psi, name=f"{psi_name}_{suffix}"))
+    bcs = list(system.boundary_conditions) + vector_potential_walls(A, psi, bc=bc, geometry=geometry, A_name=A_name, psi_name=psi_name)
     gauge = list(system.gauge_unknowns) + [psi_name]
     return EquationSystem(equations, bcs, gauge_unknowns=gauge)

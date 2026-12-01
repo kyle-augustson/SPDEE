@@ -63,7 +63,7 @@ import sympy
 from spdee.ir.expressions import (
     Expression, FieldRef, Sum, Negation, ScalarMultiple, AsSymmetric, _BackgroundScalarValue,
 )
-from spdee.ir.operators import Grad, Div, Curl, Lap, LapH, Dt, Cross, Dot, Transpose
+from spdee.ir.operators import Grad, Div, Curl, Lap, LapH, Dt, Cross, Dot, Transpose, EllProduct
 from spdee.ir.equations import Boundary, Equation, EquationSystem
 from spdee.ir.fields import Unknown, r as R_SYM, theta as TH_SYM
 from spdee.ir.backgrounds import is_sympy_component, get_sympy_expr
@@ -620,6 +620,9 @@ class DedalusCompiledProblem:
             return d3.curl(self._operand(e.operand))
         if isinstance(e, Lap):
             return d3.lap(self._operand(e.operand))
+        if isinstance(e, EllProduct):
+            # f(L) on each regularity component; it needs the radial basis, so a wall row interpolates AFTER it
+            return d3.SphericalEllProduct(self._operand(e.operand), self.coords, EllProduct.RULES[e.rule])
         if isinstance(e, LapH):
             return self._laph(e)
         if isinstance(e, Cross):
