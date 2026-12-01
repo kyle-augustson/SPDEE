@@ -1145,6 +1145,12 @@ def vector_potential_walls(A, psi, *, bc="conducting", geometry="shell", A_name=
             rule = "exterior" if loc == Boundary.R_OUTER else "interior"
             for unit, tag in ((r_hat, "r"), (theta_hat, "t"), (phi_hat, "p")):
                 row = Dot(unit, Dot(r_hat, Grad(A))) + (sp.S(1) / r_sym) * Dot(unit, EllProduct(A, rule))
+                if bc == "potential" and tag == "r":
+                    # With potential rows at both walls nothing fixes psi at l = 0 (A = 0, psi(r) is a null vector of the
+                    # shifted operator: grad(psi) is absorbed by the taus).  The l = 0 part of A is A_r(r) r_hat, which
+                    # carries no field, so the closure there is free: psi's l = 0 part is added to the radial row at each
+                    # wall, which pins it and changes no row at l >= 1.
+                    row = row + EllProduct(psi, "l0")
                 bcs.append(BoundaryCondition(loc, row, name=f"{A_name}_pot{tag}_{suffix}"))
             continue
         bcs.append(BoundaryCondition(loc, Dot(theta_hat, A), name=f"{A_name}_t_{suffix}"))

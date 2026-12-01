@@ -130,20 +130,23 @@ class EllProduct(Expression):
     harmonic degree), so only a spectral backend can form it.
     """
     __slots__ = ("operand", "rule")
-    RULES = {"exterior": (lambda L: L + 1), "interior": (lambda L: -L)}
+    RULES = {"exterior": (lambda L: L + 1), "interior": (lambda L: -L),
+             # 1 on the degree-0 component and 0 elsewhere: selects the spherically symmetric part of a scalar (used to
+             # close the l = 0 block of the potential-field walls, where the vector rows leave psi undetermined)
+             "l0": (lambda L: (L == 0) * 1.0)}
 
     def __new__(cls, operand, rule):
         operand = _wrap(operand)
-        if not operand.is_vector:
+        if not (operand.is_vector or (operand.is_scalar and rule == "l0")):
             raise TypeError(
-                f"EllProduct requires a vector argument; got {operand.kind}"
+                f"EllProduct requires a vector argument (or a scalar with rule 'l0'); got {operand.kind}"
             )
         if rule not in cls.RULES:
             raise ValueError(f"EllProduct rule must be one of {sorted(cls.RULES)}; got {rule!r}")
         inst = super().__new__(cls)
         inst.operand = operand
         inst.rule = rule
-        inst.kind = "vector"
+        inst.kind = operand.kind
         inst.linearity = operand.linearity
         inst.children = (operand,)
         return inst
